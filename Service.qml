@@ -96,27 +96,208 @@ Item {
 
   // ---------------------------------------------------------------- like
   // MPRIS can't like songs, and Spotify's Web API needs Premium plus a
-  // developer app. Instead, send the Spotify app its own Like shortcut
-  // (Alt+Shift+B) through Hyprland, straight to its window: no focus change,
-  // works for free accounts. It toggles, and the plugin can't read whether
-  // the song is liked, so the UI only confirms that Spotify got the request.
+  // developer app. So the Like shortcut (Alt+Shift+B) goes to Spotify's
+  // window through Hyprland (no focus change, free accounts work), and
+  // liked.py reads the real liked state from Spotify's local cache. That
+  // keeps the heart filled for songs already in Liked Songs, makes each
+  // press set the intended state instead of blindly toggling, and lets us
+  // verify the shortcut actually landed and retry if it didn't.
 
   signal likeSent(bool ok)
 
-  function toggleLike() {
-    if (!running || likeProc.running) return
+  readonly property string likedHelper:
+    decodeURIComponent(String(Qt.resolvedUrl("liked.py")).replace(/^file:\/\//, ""))
+  // Only the official Spotify desktop app shares its Liked Songs cache with
+  // liked.py and accepts the Like shortcut. Other Spotify clients keep the
+  // old blind-toggle behaviour instead of showing another account's state.
+  readonly property bool desktopPlayer:
+    running && Model.isDesktopSpotify(player.dbusName)
+  property bool liked: false
+  property bool likeKnown: false
+  property bool likeBusy: false
+  property string likeTargetUri: ""
+  property bool likeWant: false
+  property bool likeHasTarget: false
+  property bool likeRetry: false
+  property double likeDeadline: 0
+  property bool likeRefreshPending: false
+
+  function refreshLiked() {
+    if (!running || trackUri === "" || !desktopPlayer) {
+      likeRefreshPending = false
+      liked = false
+      likeKnown = false
+      return
+    }
+    if (likeCheckProc.running) { likeRefreshPending = true; return }
+    likeRefreshPending = false
+    likeCheckProc.uri = trackUri
+    likeCheckProc.out = ""
+    likeCheckProc.command = ["python3", likedHelper, trackUri]
+    likeCheckProc.running = true
+  }
+
+  function applyLikeProbe(uri, text) {
+    if (uri !== trackUri || uri === "" || !desktopPlayer) return
+    if (text === "1" || text === "0") {
+      liked = text === "1"
+      likeKnown = true
+    } else if (!likeBusy) {
+      liked = false
+      likeKnown = false
+    }
+    if (!likeBusy || likeTargetUri !== uri) return
+    if (!likeHasTarget) {
+      if (likeKnown) {
+        likeBusy = false
+        likeVerifyTimer.stop()
+        likeSent(true)
+      }
+      return
+    }
+    if (likeKnown && liked === likeWant) {
+      likeBusy = false
+      likeVerifyTimer.stop()
+      likeSent(true)
+    } else if (Date.now() >= likeDeadline) {
+      likeTimedOut()
+    }
+  }
+
+  function sendLikeShortcut(clearFocus) {
+    if (likeProc.running) return
+    var cmd = ''
+    if (clearFocus)
+      cmd += 'hyprctl dispatch \'hl.dsp.send_shortcut({ mods = "", key = "Escape", window = "class:^([Ss]potify)$" })\' >/dev/null 2>&1\n'
+        + 'sleep 0.15\n'
+    // Hyprland's Lua dispatcher first, then the older text syntax.
+    cmd += 'r=$(hyprctl dispatch \'hl.dsp.send_shortcut({ mods = "ALT SHIFT", key = "B", window = "class:^([Ss]potify)$" })\' 2>&1)\n'
+      + '[ "$r" = ok ] && exit 0\n'
+      + 'r=$(hyprctl dispatch sendshortcut "ALT SHIFT, B, class:^([Ss]potify)$" 2>&1)\n'
+      + '[ "$r" = ok ]'
+    likeProc.command = ["sh", "-c", cmd]
     likeProc.running = true
+  }
+
+  function toggleLike() {
+    if (!running || likeBusy) return
+    likeBusy = true
+    likeTargetUri = trackUri
+    likeRetry = false
+    likeHasTarget = desktopPlayer && likeKnown && trackUri !== ""
+    likeWant = likeHasTarget ? !liked : false
+    likeDeadline = Date.now() + 2500
+    sendLikeShortcut(false)
+  }
+
+  function likeTimedOut() {
+    if (!likeBusy) return
+    if (likeProc.running) {
+      likeDeadline = Date.now() + 1000
+      return
+    }
+    if (!likeHasTarget) {
+      likeBusy = false
+      likeVerifyTimer.stop()
+      likeSent(true)
+      refreshLiked()
+      return
+    }
+    if (!likeRetry) {
+      // The shortcut can be swallowed while a text field (search) in Spotify
+      // has focus. Clear focus once and verify again.
+      likeRetry = true
+      likeDeadline = Date.now() + 3000
+      sendLikeShortcut(true)
+      return
+    }
+    likeBusy = false
+    likeVerifyTimer.stop()
+    likeSent(false)
+    refreshLiked()
+  }
+
+  function cancelLike() {
+    likeBusy = false
+    likeVerifyTimer.stop()
+  }
+
+  onTrackUriChanged: {
+    cancelLike()
+    refreshLiked()
+  }
+  onPlayerChanged: {
+    cancelLike()
+    refreshLiked()
+  }
+  onRunningChanged: {
+    if (!running) { cancelLike(); liked = false; likeKnown = false }
+    else refreshLiked()
+  }
+
+  // Re-read the cache after a like is sent, until it shows the new state.
+  Timer {
+    id: likeVerifyTimer
+    interval: 350
+    repeat: true
+    onTriggered: {
+      if (!svc.likeBusy) { stop(); return }
+      if (Date.now() >= svc.likeDeadline && !likeProc.running) { svc.likeTimedOut(); return }
+      svc.refreshLiked()
+    }
   }
 
   Process {
     id: likeProc
-    // Hyprland's Lua dispatcher first, then the older text syntax.
-    command: ["sh", "-c",
-      'r=$(hyprctl dispatch \'hl.dsp.send_shortcut({ mods = "ALT SHIFT", key = "B", window = "class:^([Ss]potify)$" })\' 2>&1)\n'
-      + '[ "$r" = ok ] && exit 0\n'
-      + 'r=$(hyprctl dispatch sendshortcut "ALT SHIFT, B, class:^([Ss]potify)$" 2>&1)\n'
-      + '[ "$r" = ok ]']
-    onExited: function(code) { svc.likeSent(code === 0) }
+    onExited: function(code) {
+      if (!svc.likeBusy) return
+      if (code !== 0) {
+        svc.likeBusy = false
+        likeVerifyTimer.stop()
+        svc.likeSent(false)
+        svc.refreshLiked()
+        return
+      }
+      // Other clients (or a cache liked.py can't read) have no state to
+      // verify; confirm receipt the same way the plugin always did.
+      if (!svc.desktopPlayer || !svc.likeHasTarget) {
+        svc.likeBusy = false
+        likeVerifyTimer.stop()
+        svc.likeSent(true)
+        svc.refreshLiked()
+        return
+      }
+      likeVerifyTimer.restart()
+    }
+  }
+
+  Process {
+    id: likeCheckProc
+    property string uri: ""
+    property string out: ""
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: likeCheckProc.out = String(text || "").trim()
+    }
+    onExited: function(code) {
+      svc.applyLikeProbe(likeCheckProc.uri, code === 0 ? likeCheckProc.out : "")
+      if (svc.likeRefreshPending) { svc.likeRefreshPending = false; svc.refreshLiked() }
+    }
+  }
+
+  // Keep up with likes made in the Spotify app while the card is open.
+  Timer {
+    interval: 4000
+    repeat: true
+    running: svc.openCards > 0 && svc.running && !svc.likeBusy
+    onTriggered: svc.refreshLiked()
+  }
+
+  // The service can finish loading before MPRIS has published the player.
+  Timer {
+    id: likeStartupTimer
+    interval: 500
+    onTriggered: svc.refreshLiked()
   }
 
   // ---------------------------------------------------------------- open in spotify
@@ -677,5 +858,7 @@ Item {
     stateDirMaker.running = true
     cavaProbe.running = true
     fetchArt()
+    refreshLiked()
+    likeStartupTimer.restart()
   }
 }

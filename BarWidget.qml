@@ -263,7 +263,9 @@ BarWidget {
     toastAnim.restart()
   }
 
-  // Brief filled heart after a like request reached Spotify.
+  // The heart follows the song's real Liked Songs state when Service can read
+  // it (official Spotify desktop app). Otherwise fall back to the brief fill
+  // that confirms the shortcut was sent.
   property bool likeFlash: false
   Timer {
     id: likeFlashTimer
@@ -273,8 +275,14 @@ BarWidget {
   Connections {
     target: root.svc
     function onLikeSent(ok) {
-      if (ok) { root.likeFlash = true; likeFlashTimer.restart() }
-      else if (root.motion) likeShake.restart()
+      if (ok) {
+        if (!root.svc || !root.svc.likeKnown) {
+          root.likeFlash = true
+          likeFlashTimer.restart()
+        }
+      } else if (root.motion) {
+        likeShake.restart()
+      }
     }
   }
 
@@ -285,7 +293,11 @@ BarWidget {
   }
 
   onPopupOpenChanged: {
-    if (popupOpen) { hoverOpen = false; introAnim.restart() }
+    if (popupOpen) {
+      hoverOpen = false
+      introAnim.restart()
+      if (svc) svc.refreshLiked()
+    }
   }
 
   // Hover preview: a small card with the cover, title and time, after a
@@ -357,7 +369,7 @@ BarWidget {
     // Minutes until pause; 0 turns it off, -1 pauses when the track ends.
     function sleep(minutes: int): void { if (root.svc) root.svc.setSleep(minutes) }
     function clearHistory(): void { if (root.svc) root.svc.clearHistory() }
-    // Toggle the current song in Liked Songs (sends Spotify its shortcut).
+    // Add/remove the current song in Liked Songs (via Spotify's shortcut).
     function like(): void { root.toggleLike() }
     // Bring Spotify forward on the current song's page.
     function open(): void { root.openInSpotify() }
@@ -369,6 +381,8 @@ BarWidget {
         running: root.running, playing: root.playing, popupOpen: root.popupOpen,
         title: root.title, artist: root.artist, album: root.album,
         uri: s ? s.trackUri : "",
+        liked: s ? s.liked : false, likeKnown: s ? s.likeKnown : false,
+        likeBusy: s ? s.likeBusy : false,
         position: Math.round(root.position * 10) / 10, duration: root.duration,
         shuffle: root.running ? root.player.shuffle : false,
         loop: root.running ? root.player.loopState : 0,
@@ -854,9 +868,8 @@ BarWidget {
           }
         }
 
-        // Like: toggles the song in Spotify's Liked Songs (via the app's own
-        // shortcut). The heart fills briefly to confirm Spotify got it; it
-        // can't show whether the song is liked.
+        // Like: adds/removes the song in Spotify's Liked Songs (via the app's
+        // own shortcut), showing the song's real liked state in the heart.
         PulseIconButton {
           id: likeBtn
           anchors.right: miniEq.left
@@ -864,12 +877,12 @@ BarWidget {
           anchors.verticalCenter: parent.verticalCenter
           implicitWidth: Style.space(30)
           implicitHeight: Style.space(30)
-          icon: root.likeFlash ? "󰋑" : "󰋕"
+          icon: (root.svc && (root.svc.liked || root.likeFlash)) ? "󰋑" : "󰋕"
           size: Style.font.icon + Style.space(2)
           color: root.panelFg
           accent: root.animatedAccent
           fontFamily: root.fontFamily
-          active: root.likeFlash
+          active: root.svc && (root.svc.liked || root.likeFlash)
           enabled: root.running
           onClicked: root.toggleLike()
 

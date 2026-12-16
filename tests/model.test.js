@@ -27,6 +27,17 @@ assert.ok(sweepSpan("hello", 0.5) === 0.5 && sweepSpan("hi", 10) === 1.0);
 assert.equal(spotifyUri("https://open.spotify.com/track/55KZcq4bhEOKv7UMBb6P5l", ""), "spotify:track:55KZcq4bhEOKv7UMBb6P5l");
 assert.equal(spotifyUri("", "/com/spotify/track/abc123"), "spotify:track:abc123");
 assert.equal(spotifyUri("https://x.com", "/com/spotify/ad/1"), "");
+// desktop app detection: other MPRIS Spotify clients keep working, but only
+// the desktop app's cache/shortcut backs the real liked state
+assert.equal(isDesktopSpotify("org.mpris.MediaPlayer2.spotify"), true);
+assert.equal(isDesktopSpotify("org.mpris.MediaPlayer2.spotify.instance123"), true);
+assert.equal(isDesktopSpotify("org.mpris.MediaPlayer2.spotify-player"), false);
+assert.equal(isDesktopSpotify("org.mpris.MediaPlayer2.spotifyd"), false);
+assert.equal(isDesktopSpotify("org.mpris.MediaPlayer2.ncspot"), false);
+assert.equal(isDesktopSpotify("org.mpris.MediaPlayer2.chromium.instance1"), false);
+assert.equal(isSpotify({dbusName: "org.mpris.MediaPlayer2.spotify-player"}), true);
+assert.equal(isSpotify({dbusName: "org.mpris.MediaPlayer2.spotifyd"}), false);
+assert.equal(isSpotify({dbusName: "org.mpris.MediaPlayer2.ncspot"}), false);
 // history
 let h = pushHistory([{uri: "a"}, {uri: "b"}, {uri: "c"}], {uri: "b"}, 3); assert.deepEqual(h.map(e => e.uri), ["b", "a", "c"]);
 h = pushHistory([{uri: "a"}, {uri: "b"}, {uri: "c"}], {uri: "d"}, 3); assert.deepEqual(h.map(e => e.uri), ["d", "a", "b"]);

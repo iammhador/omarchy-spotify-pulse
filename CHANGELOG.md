@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed:** the like heart now shows the song's real Liked Songs state instead of only flashing briefly.
+- **Fixed:** pressing like now sets the intended state (instead of blindly toggling) and verifies it landed, retrying once if the shortcut was swallowed by a focused search box. Liked Songs are no longer accidentally removed.
+- **Fixed:** like state is refreshed on track change, when the card opens, after each press and at startup; `status` now reports `liked`, `likeKnown` and `likeBusy`.
+- **Other Spotify clients:** playback control is unchanged, and the heart falls back to the old brief fill when the active player isn't the official desktop app or its cache can't be read. Liked state also works with Flatpak/Snap Spotify cache locations.
+
 ## 1.1.1
 
 After updating, run `omarchy restart shell`.
