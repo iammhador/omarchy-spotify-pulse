@@ -111,6 +111,44 @@ with tempfile.TemporaryDirectory() as home:
     finally:
         restore_home(old)
 
+# A cache file that can't be read, or no files at all: unknown, never "not liked".
+with tempfile.TemporaryDirectory() as home:
+    old = with_home(home)
+    try:
+        db = os.path.join(home, ".cache", "spotify", "Users", "alice-user", "primary.ldb")
+        os.makedirs(db)
+        assert liked.is_liked(TRACK_A) is None
+        write_log(db, "000001.log", [batch(1, [(track_key(TRACK_A), b"1")])])
+        assert liked.is_liked(TRACK_B) is False
+        for junk in (b"", b"\xff" * 4096):
+            with open(os.path.join(db, "000002.ldb"), "wb") as f:
+                f.write(junk)
+            assert liked.is_liked(TRACK_A) is None
+            assert liked.is_liked(TRACK_B) is None
+    finally:
+        restore_home(old)
+
+# A file compacted away mid-scan: list again instead of giving up.
+with tempfile.TemporaryDirectory() as home:
+    old = with_home(home)
+    real_read = liked.read_log_key
+    try:
+        db = os.path.join(home, ".cache", "spotify", "Users", "alice-user", "primary.ldb")
+        write_log(db, "000001.log", [batch(1, [(track_key(TRACK_A), b"1")])])
+        calls = []
+
+        def vanish_once(path, key):
+            calls.append(path)
+            if len(calls) == 1:
+                raise FileNotFoundError(path)
+            return real_read(path, key)
+
+        liked.read_log_key = vanish_once
+        assert liked.is_liked(TRACK_A) is True
+    finally:
+        liked.read_log_key = real_read
+        restore_home(old)
+
 # No cache at all: unknown, not a crash.
 with tempfile.TemporaryDirectory() as home:
     old = with_home(home)

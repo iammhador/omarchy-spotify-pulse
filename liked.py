@@ -131,7 +131,7 @@ def read_table_key(path, user_key):
     """Return [(seq, value_or_None)] for user_key from one .ldb table."""
     data = open(path, "rb").read()
     if len(data) < 48:
-        return []
+        raise ValueError("truncated table")
     footer = data[-48:]
     pos = 0
     _moff, pos = varint(footer, pos)
@@ -163,10 +163,7 @@ def read_table_key(path, user_key):
 
 def read_log_key(path, user_key):
     """Return [(seq, value_or_None)] for user_key from one .log file."""
-    try:
-        data = open(path, "rb").read()
-    except OSError:
-        return []
+    data = open(path, "rb").read()
     blk = 32768
     off = 0
     records = []
@@ -284,6 +281,34 @@ def find_db_dir():
         [os.path.getmtime(os.path.join(d, f)) for f in os.listdir(d)] or [0]))
 
 
+def scan_db(db, keys):
+    """Newest state of any of keys: True, False, or None if it can't be told.
+
+    A file that can't be read may hold the newest entry, so any failure makes
+    the answer unknown rather than "not liked".
+    """
+    paths = sorted(glob.glob(os.path.join(db, "*.ldb"))
+                   + glob.glob(os.path.join(db, "*.log")))
+    if not paths:
+        return None
+    best_seq = -1
+    best_val = None
+    for path in paths:
+        read_key = read_table_key if path.endswith(".ldb") else read_log_key
+        for key in keys:
+            try:
+                rows = read_key(path, key)
+            except FileNotFoundError:
+                raise
+            except Exception:
+                return None
+            for seq, val in rows:
+                if seq > best_seq:
+                    best_seq = seq
+                    best_val = val
+    return best_val is not None
+
+
 def is_liked(track_arg):
     m = re.match(r"^(?:spotify:(?:track|episode):)?([A-Za-z0-9]{22})$",
                  str(track_arg or "").strip())
@@ -296,25 +321,14 @@ def is_liked(track_arg):
         b"!col#col#$spotify:track:" + m.group(1).encode() + b"#",
         b"!col#col#$spotify:episode:" + m.group(1).encode() + b"#",
     ]
-    found = False
-    best_seq = -1
-    best_val = None
-    for key in keys:
-        for pattern in ("*.ldb", "*.log"):
-            for path in sorted(glob.glob(os.path.join(db, pattern))):
-                try:
-                    rows = (read_table_key(path, key) if pattern == "*.ldb"
-                            else read_log_key(path, key))
-                except Exception:
-                    continue
-                for seq, val in rows:
-                    found = True
-                    if seq > best_seq:
-                        best_seq = seq
-                        best_val = val
-    if not found:
-        return False
-    return best_val is not None
+    # Spotify may compact the database mid-scan, deleting files we just listed.
+    # Their entries live on in new files, so list again.
+    for _ in range(3):
+        try:
+            return scan_db(db, keys)
+        except FileNotFoundError:
+            continue
+    return None
 
 
 if __name__ == "__main__":
