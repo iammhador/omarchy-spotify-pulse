@@ -15,7 +15,7 @@ The album cover and **Song — Artist** live in your bar, with the song's progre
 **Requirements**
 - Omarchy 4 (Hyprland and the Quickshell-based `omarchy-shell`).
 - The Spotify desktop app.
-- `curl` and `wl-copy`. Both ship with every Omarchy install.
+- `curl`, `wl-copy` and `python3`. All ship with every Omarchy install.
 - Optional: [`cava`](https://github.com/karlstav/cava) for the real audio visualizer: `omarchy pkg add cava`.
 - No Spotify Premium, account login, API key or root access.
 
@@ -94,8 +94,9 @@ It hides itself when Spotify isn't running (or shows a dim "Open Spotify" button
 
 ### ♡ Like
 - Click the heart next to the title, or press `H`: the song is added to (or removed from) your **Liked Songs**. Free accounts work.
-- How: the plugin sends the Spotify app its own Like shortcut (Alt+Shift+B), straight to Spotify's window, without focusing it.
-- The heart fills for a moment to confirm Spotify got it. It **toggles**, and it can't show whether a song is already liked (Spotify only shares that through its Web API, which needs Premium). If the heart shakes, Spotify's window wasn't found.
+- The heart shows the song's real liked state: filled when it's in **Liked Songs**, outlined when it isn't. The plugin reads Spotify's local cache to know this, so likes made in the Spotify app or on another device show up too.
+- How: pressing the heart sends the Spotify app its own Like shortcut (Alt+Shift+B), straight to Spotify's window, without focusing it. It checks the cache afterwards to confirm the change landed, and retries once (clearing a focused search box first) if the shortcut was swallowed. If the heart still shakes, Spotify's window wasn't found or the change couldn't be confirmed.
+- With other MPRIS Spotify clients (or a cache the plugin can't read), playback control is unchanged and the heart falls back to the brief fill that confirms the shortcut was sent.
 
 ### Open in Spotify
 - The green Spotify icon in the corner (or `O`) brings the Spotify app forward. Its **Now Playing** panel shows this song with Spotify's own **⊕ Add to playlist** button, so adding to a playlist is one click away, on any account.
@@ -226,8 +227,8 @@ cava listens to your system's audio output, so it reacts to whatever is playing,
 | "Couldn't reach lrclib.net" | You're offline or lrclib is down. Turn Lyrics off and on to retry. |
 | Lyrics run early or late | Press `[` or `]` with the card open. |
 | Waves don't follow the music | Install cava (`omarchy pkg add cava`). `omarchy-shell spotify-pulse status` shows `"visualizer": "no-cava"` without it. |
-| The heart shakes / Open does nothing | Spotify's window wasn't found. Make sure the Spotify app is open (not only its tray icon). |
-| Like removed a song | Like toggles: on an already-liked song it unlikes. Press it again. |
+| The heart shakes / Open does nothing | Spotify's window wasn't found or the Like shortcut couldn't be confirmed. Make sure the Spotify app is open (not only its tray icon), then try again. |
+| The heart doesn't match Spotify | The local cache can lag a moment behind very recent changes; open the card or change track to refresh it. |
 | Share says "couldn't copy" | The image is still saved in `~/Pictures/Spotify Pulse/`. Check `wl-copy` is installed. |
 | Bar text too wide | Lower `maxWidth`, or set `showArtist false`. |
 
@@ -239,15 +240,23 @@ For anything else, `omarchy-shell spotify-pulse status` shows what the plugin se
 - **Lyrics:** only while Lyrics is on, or with `barLyrics` enabled, the song's title, artist, album and length are sent to [lrclib.net](https://lrclib.net).
 - **Recently played and stats:** the last 24 tracks (title, artist, album, cover link and Spotify link) and today's listening time and song count are kept in `~/.local/state/spotify-pulse/`, on your machine only. Turn off with `history false`, wipe with `clearHistory`.
 - **Share:** the image is saved in `~/Pictures/Spotify Pulse/` and copied to your clipboard. Nothing is uploaded.
-- **Like and Open in Spotify:** send a keyboard shortcut or focus request to the Spotify window through Hyprland. Nothing goes over the network.
+- **Like:** reads the user's Liked Songs state from Spotify's local cache (read-only, on your machine) and sends Spotify its Like shortcut through Hyprland. Nothing goes over the network.
+- **Open in Spotify:** sends a focus request to the Spotify window through Hyprland. Nothing goes over the network.
 - **Visualizer:** cava reads audio levels locally; nothing is recorded or sent anywhere.
 
 ## Limitations
 
 Spotify Pulse talks to Spotify through MPRIS, the standard Linux media-control interface, which can't browse playlists, add to them or show the queue. Those need Spotify's Web API, which since February 2026 requires Spotify Premium and your own developer app, so this plugin doesn't use it. Instead:
-- **Like** works through Spotify's own shortcut (it toggles, and can't show the liked state).
+- **Like** works through Spotify's own shortcut, with the liked state read from Spotify's local cache (changes made on another device appear once Spotify syncs them).
 - **Add to playlist** is one click away with **Open in Spotify**.
 - **Recently played** stands in for the queue.
+
+## Tests
+
+```bash
+node tests/model.test.js
+python3 tests/liked.test.py
+```
 
 ## Uninstall
 

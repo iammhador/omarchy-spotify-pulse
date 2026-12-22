@@ -6,6 +6,12 @@ function isSpotify(player) {
   return !!player && /^org\.mpris\.MediaPlayer2\.spotify(?:[._-]|$)/i.test(String(player.dbusName || ""))
 }
 
+// The official Spotify desktop app (the only client whose Liked Songs cache
+// we can read and which accepts the Alt+Shift+B Like shortcut).
+function isDesktopSpotify(dbusName) {
+  return /^org\.mpris\.MediaPlayer2\.spotify(?:\.instance\d+)?$/i.test(String(dbusName || ""))
+}
+
 function selectPlayer(players) {
   var paused = null
   for (var i = 0; i < players.length; i++) {
